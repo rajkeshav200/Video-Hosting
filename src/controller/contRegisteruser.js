@@ -1,0 +1,394 @@
+import { asynchandler } from "../utils/asynchandler.js"
+import ApiError from "../utils/ApiError.js"
+import ApiResponse from "../utils/ApiResponce.js"
+import uploadOnCloudinary from "../utils/cloudinary.js"
+import { User } from "../models/user.models.js"
+import jwt from "jsonwebtoken"
+import mongoose from "mongoose"
+import { use } from "react"
+
+
+
+const generateAccessAndRefreshToken = async (userid) => {
+
+    try {
+        const user = User.findById(userid)
+        const accessToken = user.generateAccessToken()
+        const refreshToken = user.generateRefreshToken()
+
+        user.refreshToken = refreshToken
+        await user.save({ validateBeforeSave: false })
+
+        return { accessToken, refreshToken }
+    } catch (error) {
+        console.log("Token generation failed")
+        throw new ApiError(401, "something went wrong while generating Tokens")
+    }
+}
+// const registeruser = asynchandler(async (req, res, next) => {
+//     const { username, email, password, fullname } = req.body;
+
+//     if ([username, email, password, fullname].some((field) => !field?.trim())) {
+//         throw new ApiError(400, "All fields are required");
+//     }
+
+//     const alreadyexist = await User.findOne({ $or: [{ username }, { email }] });
+//     if (alreadyexist) {
+//         throw new ApiError(409, "User is already registered!");
+//     }
+
+//     const avatarlocalpath = req.files?.avatar?.[0]?.path;
+//     if (!avatarlocalpath) {
+//         throw new ApiError(400, "Avatar file is required");
+//     }
+//     console.log("Avatar local path:", avatarlocalpath);
+
+
+//     const coverImageLocalPath = req.files?.coverImage?.[0]?.path;
+
+//     const avatar = await uploadOnCloudinary(avatarlocalpath);
+//     const coverImage = await uploadOnCloudinary(coverImageLocalPath);
+//     console.log("Avatar local path:", avatarlocalpath);
+
+
+//     if (!avatar) {
+//         throw new ApiError(400, "Avatar upload failed");
+//     }
+
+//     const user = await User.create({
+//         username: username.toUpperCase(),
+//         avatar: avatar.url,
+//         coverImage: coverImage?.url || "",
+//         email,
+//         password,
+//         fullname
+//     });
+
+//     const createdUser = await User.findById(user._id).select(
+//         "-password -refreshToken"
+//     );
+
+//     if (!createdUser) {
+//         throw new ApiError(500, "User creation failed");
+//     }
+
+//     const userData = createdUser.toObject();
+//     delete userData.password;
+//     return res
+//         .status(200)
+//         .json(new ApiResponse(200, userData, "User successfully created"));
+// });
+
+const registeruser = asynchandler(async (req, res, next) => {
+    // get user details from frontend
+    // validation - not empty
+    // check if user already exists: username, email
+    // check for images, check for avatar
+    // upload them to cloudinary, avatar
+    // create user object - create entry in db
+    // remove password and refresh token field from response
+    // check for user creation
+    // return res
+    const { username, email, password, fullname } = req.body
+
+    // if(fullname==""){
+    //     throw new ApiError(404,"something went wrong!")
+    // } a way to check for all parameters but it takes to much time
+
+    if (
+        [username, email, password, fullname].some((field) => field?.trim() === "")
+    ) {
+        throw new ApiError(400, "something went wrong!")
+    }
+
+    const alreadyexist = await User.findOne({
+        $or: [{ username }, { email }]
+    })
+    if (alreadyexist) {
+        //console.log(username)
+        throw new ApiError(409, "User is already registered!")
+    }
+
+    const avatarlocalpath = req.files?.avatar[0]?.path
+    // console.log("BODY:", req.body);
+    // console.log("FILES:", req.files)
+
+    if (!avatarlocalpath) {
+        throw new ApiError(400, "Avatar file is required")
+    }
+
+    let coverImageLocalPath
+    if (req.files && Array.isArray(req.files.coverImage) && req.files.coverImage.length > 0) {
+        coverImageLocalPath = req.files.coverImage[0].path
+    }
+    const avatar = await uploadOnCloudinary(avatarlocalpath)
+    const coverImage = await uploadOnCloudinary(coverImageLocalPath)
+
+    if (!avatar) {
+        throw new ApiError(400, "avatar is required")
+    }
+
+    const user = await User.create({
+        username: username.toUpperCase(),
+        avatar: avatar.url,
+        coverImage: coverImage?.url || "",
+        email,
+        password,
+        fullname
+    })
+
+    const createdUser = await User.findById(user._id).select(
+        "-password -refreshToken"
+    )
+
+    if (!createdUser) {
+        throw new ApiError(500, "something went wrong user doesn't created")
+    }
+
+    return res.status(200).json(
+        new ApiResponse(200, createdUser, "user successfully created")
+    )
+
+
+    //checking purpose
+    // res.status(200).json({
+    //     message:"okayq"
+    // })
+})
+const login = asynchandler(async (req, res) => {
+    const { email, password, username } = req.body
+
+    if (!username && !email) {
+        console.log("email is required")
+        throw new ApiError(401, "required fields")
+    }
+
+    const user = await User.findOne({
+        $or: [{ username }, { email }]
+    })
+
+    if (!user) {
+        throw new ApiError(401, "user doesn't exists")
+    }
+
+    const passwordcorrect = await user.isPasswordCorrect(password)
+    if (!passwordcorrect) {
+        throw new ApiError(401, "wrong password")
+    }
+
+    const { accessToken, refreshToken } = await generateAccessAndRefreshToken(user._id)
+    const loggedinUser = await User.findById(user._id).select("-password -refreshToken")
+
+    const options = {
+        httpOnly: true,
+        secure: true
+    }
+    return res
+        .status(200)
+        .cookie("accessToken", accessToken, options)
+        .cookie("refreshToken", refreshToken.options)
+        .json(
+            new ApiResponse(200, {
+                loggedinUser, accessToken, refreshToken
+            },
+                "user loged in successfully"
+            )
+        )
+})
+
+// LOGOUT USER
+const logout = asynchandler(async (req, res) => {
+    await User.findById(
+        req.user._id, {
+        $unset: {
+            refreshToken: 1 // this removes the token from documents
+        }
+    },
+        {
+            new: true
+        }
+    )
+
+    const options = {
+        httpOnly: true,
+        secure: true
+    }
+
+    return res
+        .status(200)
+        .clearCookie("refreshToken", options)
+        .clearCookie("accessToken", options)
+        .json(
+            new ApiResponse(200, {}, "user LoggedOut Successfull")
+        )
+})
+
+const refreshAccessToken = asynchandler(async (req, res) => {
+    const newrefreshToken = req.cookies.refreshToken || req.header.refreshToken
+
+    if (!newrefreshToken) {
+        throw new ApiError(401, "unauthorized request")
+    }
+
+    try {
+        const decodeToken = jwt.verify(
+            newrefreshToken,
+            process.env.REFRESH_TOKEN_SECRET
+        )
+        const user = await User.findById(decodeToken?._id)
+        if (!user) {
+            throw new ApiError(401, "Invalid refresh Token")
+        }
+        if (newrefreshToken !== user.refreshToken) {
+            throw new ApiError(401, "refresh Token is expired or used")
+        }
+
+        const options = {
+            httpOnly: true,
+            secure: true
+        }
+
+        const { accessToken, refreshToken } = generateAccessAndRefreshToken(user._id)
+
+        res.
+            status(200)
+            .cookie("accessToken", accessToken, options)
+            .cookie("refreshToken", refreshToken, options)
+            .json(new ApiResponse(200, {
+                accessToken, refreshToken
+            },
+                "access Token refreshed"
+            ))
+    } catch (error) {
+        throw new ApiError(401, error?.message || "Invalid refresh Token")
+    }
+})
+
+const changePassword = asynchandler(async (req, res) => {
+    const { oldPassword, newPassword, confirmnewPass } = req.body
+
+    if (newPassword !== confirmnewPass) {
+        throw new ApiError(401, "Password Mismatch")
+    }
+    const user = await User.findById(req.user?._id)
+    const matchPassword = user.isPasswordCorrect(oldPassword)
+
+    if (!matchPassword) {
+        throw new ApiError(401, "Wrong password")
+    }
+    user.password = newPassword
+
+    res
+        .status(200)
+        .json(new ApiResponse(200, {}, "password changes sucessfully"))
+})
+
+const getcurrentuser = asynchandler(async (req, res) => {
+    const user = req.user
+    res
+        .status(200)
+        .json(new ApiResponse(200, {
+            user,
+        }, "user fetched successfully"))
+})
+
+const updateAccountDetails = asynchandler(async (req, res) => {
+    const { fullname, email } = req.body
+
+    if (!fullname || !email) {
+        throw new ApiError(401, "Both fields are required")
+    }
+
+    const user = await User.findByIdAndUpdate(
+        req.user?._id,
+        {
+            $set: {
+                fullname: fullname,
+                email: email
+            }
+        },
+        { new: true }
+    ).select("-password")
+
+    res
+        .status(200)
+        .json(new ApiResponse(200, user, "Account updated successfully"))
+
+});
+
+const updateUserAvatar = asynchandler(async (req, res) => {
+    const avatarLocalPath = req.file?.path
+
+    if (!avatarLocalPath) {
+        throw new ApiError(400, "Avatar file is missing")
+    }
+
+    const user = await User.findById(req.user?._id)
+    if (!user) {
+        throw new ApiError(404, "User not found");
+    }
+
+    // DELETE THE OLD IMAGE BEFORE UPLOADING NEWONE
+    if (user.avatar) {
+        //extracting public url to remove avatar
+        const publicID = await user.avatar.split('/').pop().split('.')[0]
+        await uploadOnCloudinary.uploader.destroy(publicID)
+    }
+
+    const avatar = await uploadOnCloudinary(avatarLocalPath)
+    if (!avatar.url) {
+        throw new ApiError(400, "Error while uploading on avatar")
+    }
+
+    const updateuser = await User.findByIdAndUpdate(
+        req.user?._id,
+        {
+            $set: {
+                avatar: avatar.url
+            }
+        },
+        { new: true }
+    ).select("-password")
+
+    res
+        .status(200)
+        .json(new ApiResponse(200, updateuser, "avatar is updated successfully"))
+})
+
+const updateCoverImage = asynchandler(async (req, res) => {
+    const coverImageLocalPath = req.file?.path
+
+    if (!coverImageLocalPath) {
+        throw new ApiError(400, "Avatar file is missing")
+    }
+
+    const coverImage = await uploadOnCloudinary(coverImageLocalPath)
+    if (!coverImage.url) {
+        throw new ApiError(400, "Error while uploading on coverImage")
+    }
+    
+    const updateduser = await User.findByIdAndUpdate(
+        req.user?._id,
+        {
+            $set: {
+                coverImage: coverImage.url
+            }
+        }, { new: true }
+    ).select("-password")
+
+    res
+        .status(200)
+        .json(new ApiResponse(200, updateduser, "cover Image is updated successfully"))
+})
+
+export {
+    registeruser,
+    login,
+    logout,
+    refreshAccessToken,
+    changePassword,
+    getcurrentuser,
+    updateAccountDetails,
+    updateUserAvatar,
+    updateCoverImage
+}
