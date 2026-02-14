@@ -15,7 +15,7 @@ console.log("Cloudinary Config:", {
 });
 
 
-const uploadOnCloudinary = async (localFilePath) => {
+export const uploadOnCloudinary = async (localFilePath) => {
   try {
     if (!localFilePath) return null;
 
@@ -41,5 +41,5 @@ const uploadOnCloudinary = async (localFilePath) => {
   }
 };
 
-export default uploadOnCloudinary;
+export default cloudinary;
 

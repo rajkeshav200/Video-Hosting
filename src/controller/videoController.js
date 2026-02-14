@@ -4,7 +4,8 @@ import { User } from "../models/user.models.js";
 import ApiError from "../utils/ApiError.js";
 import ApiResponse from "../utils/ApiResponce.js";
 import { asynchandler } from "../utils/asynchandler.js";
-import uploadOnCloudinary from "../utils/cloudinary.js";
+import { uploadOnCloudinary } from "../utils/cloudinary.js";
+import { Like } from "../models/like.model.js";
 
 /*Aggregation pipeline
 Pagination plugin
@@ -25,44 +26,49 @@ Polymorphic Relationship
 One Like → Video OR Comment OR Tweet
 */
 const getAllVideo = asynchandler(async (req, res) => {
-    const { page = 1, limit = 10, query, sortBy = "createdAt", sortType = "desc", userId } = req.query;
+    try {
+        const { page = 1, limit = 10, query, sortBy = "createdAt", sortType = "desc", userId } = req.query;
 
-    const match = { isPublished: true }
-    if (query) {
-        match.title = { $regex: query, $options: "i" }
+        const match = { isPublished: true }
+        if (query) {
+            match.title = { $regex: query, $options: "i" }
+        }
+
+        if (userId && isValidObjectId(userId)) {
+            match.owner = new mongoose.Types.ObjectId(userId)
+        }
+
+        const sortStage = {
+            [sortBy]: sortType === "asc" ? 1 : -1
+        }
+
+        const aggregate = Video.aggregate([
+            { $match: match },
+            { $sort: sortStage },
+            {
+                $lookup: {
+                    from: "users",
+                    localField: "owner",
+                    foreignField: "_id",
+                    as: "owner",
+                    pipeline: [{ $project: { password: 0, refreshToken: 0 } }]
+                }
+            },
+            { $unwind: "$owner" }
+        ])
+
+        const videos = await Video.aggregatePaginate(aggregate, {
+            page: Number(page),
+            limit: Number(limit)
+        })
+
+        return res.status(200).json(
+            new ApiResponse(200, videos, "Videos fetched successfully")
+        )
+    } catch (error) {
+        console.error("getAllVideo error:", error);
+        return res.status(500).json({ message: "Failed to fetch videos" });
     }
-
-    if (userId && isValidObjectId(userId)) {
-        match.owner = new mongoose.Types.ObjectId(userId)
-    }
-
-    const sortStage = {
-        [sortBy]: sortType === "asc" ? 1 : -1
-    }
-
-    const aggregate = Video.aggregate([
-        { $match: match },
-        { $sort: sortStage },
-        {
-            $lookup: {
-                from: "users",
-                localField: "owner",
-                foreignField: "_id",
-                as: "owner",
-                pipeline: [{ $project: { password: 0, refreshToken: 0 } }]
-            }
-        },
-        { $unwind: "$owner" }
-    ])
-
-    const videos = await Video.aggregatePaginate(aggregate, {
-        page: Number(page),
-        limit: Number(limit)
-    })
-
-    return res.status(200).json(
-        new ApiResponse(200, videos, "Videos fetched successfully")
-    )
 
 })
 
@@ -109,14 +115,41 @@ const getVideoById = asynchandler(async (req, res) => {
         throw new ApiError(400, "Invalid video id")
     }
 
-    const video = await Video.findById(videoId).populate("owner", "-password -refreshToken")
+    const video = await Video.findByIdAndUpdate(
+        videoId,
+        { $inc: { views: 1 } },
+        { new: true }
+    ).populate("owner", "-password -refreshToken")
 
     if (!video) {
         throw new ApiError(404, "Video not found")
     }
 
+    await User.findByIdAndUpdate(
+        req.user._id,
+        {
+            $addToSet: { watchHistory: videoId }
+        }
+    );
+    //console.log("USER IN VIDEO:", req.user);
+
+    const likesCount = await Like.countDocuments({
+        likevideo: video._id
+    });
+
+    const isLiked = await Like.exists({
+        likevideo: video._id,
+        likedBy: req.user._id
+    });
+
     return res.status(200).json(
-        new ApiResponse(200, video, "Video fetched successfully")
+        new ApiResponse(200,
+            {
+                ...video.toObject(),
+                likesCount,
+                isLiked: Boolean(isLiked)
+            },
+            "Video fetched successfully")
     )
 })
 
@@ -131,16 +164,16 @@ const updateVideo = asynchandler(async (req, res) => {
 
     const video = await Video.findById(videoId)
     if (!video) throw new ApiError(404, "Video not found");
-    
-    if(video.owner.toString()!==req.user._id.toString()){
-         throw new ApiError(403, "You are not allowed to update this video")
-    }
-    if(title) Video.title = title
-    if(description) Video.description = description
 
-    if(req.files?.path){
+    if (video.owner.toString() !== req.user._id.toString()) {
+        throw new ApiError(403, "You are not allowed to update this video")
+    }
+    if (title) Video.title = title
+    if (description) Video.description = description
+
+    if (req.files?.path) {
         const uploadThumbnail = await uploadOnCloudinary(req.files.path)
-        if(uploadThumbnail?.url) Video.thumbnail = uploadThumbnail.url
+        if (uploadThumbnail?.url) Video.thumbnail = uploadThumbnail.url
     }
 
     await video.save()
@@ -154,7 +187,7 @@ const deleteVideo = asynchandler(async (req, res) => {
     const { videoId } = req.params
     //delete video
 
-     if (!isValidObjectId(videoId)) {
+    if (!isValidObjectId(videoId)) {
         throw new ApiError(400, "Invalid video id")
     }
 

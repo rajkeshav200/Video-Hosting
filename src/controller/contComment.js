@@ -13,6 +13,7 @@ const getVideoComments = asynchandler(async (req, res) => {
         throw new ApiError(400, "Invalid video id")
     }
 
+    const userId = new mongoose.Types.ObjectId(req.user._id);
     const aggregate = Comment.aggregate([
         { $match: { video: new mongoose.Types.ObjectId(videoId) } },
         {
@@ -26,7 +27,34 @@ const getVideoComments = asynchandler(async (req, res) => {
                 ]
             }
         },
-        { $unwind: "$owner" },
+        {
+            $unwind: {
+                path: "$owner",
+                preserveNullAndEmptyArrays: true
+            }
+        },
+        {
+            $lookup: {
+                from: "likes",
+                localField: "_id",
+                foreignField: "comment",
+                as: "likes"
+            }
+        },
+        {
+            $addFields: {
+                likesCount: { $size: "$likes" },
+                isLiked: {
+                    $in: [userId, "$likes.likedBy"]
+                },
+                isOwner: { $eq: ["$owner._id", userId] }
+            }
+        },
+        {
+            $project: {
+                likes: 0
+            }
+        },
         { $sort: { createdAt: -1 } }
     ])
     const options = {
@@ -37,7 +65,7 @@ const getVideoComments = asynchandler(async (req, res) => {
     const comments = await Comment.aggregatePaginate(aggregate, options)
 
     return res.status(200).json(
-        new ApiResponse(200, comments, "Comments fetched successfully")
+        new ApiResponse(200, comments.docs, "Comments fetched successfully")
     )
 })
 
@@ -58,10 +86,17 @@ const addComment = asynchandler(async (req, res) => {
         content,
         video: videoId,
         owner: req.user._id
-    })
+    });
+
+    const populated = await Comment.findById(comment._id)
+        .populate("owner", "username avatar")
+        .lean()
 
     return res.status(201).json(
-        new ApiResponse(201, comment, "Comment added successfully")
+        new ApiResponse(201, {
+            ...populated,
+            isOwner: true
+        }, "Comment added successfully")
     )
 
 })
@@ -101,13 +136,13 @@ const updateComment = asynchandler(async (req, res) => {
 
 const deleteComment = asynchandler(async (req, res) => {
     // TODO: delete a comment
-    const { commentId } = req.params
+    const { contentId } = req.params
 
-    if (!mongoose.isValidObjectId(commentId)) {
+    if (!mongoose.isValidObjectId(contentId)) {
         throw new ApiError(400, "Invalid comment id")
     }
 
-    const comment = await Comment.findById(commentId)
+    const comment = await Comment.findById(contentId)
 
     if (!comment) {
         throw new ApiError(404, "Comment not found")
@@ -117,10 +152,10 @@ const deleteComment = asynchandler(async (req, res) => {
         throw new ApiError(403, "Not allowed to delete this comment")
     }
 
-    await Comment.findByIdAndDelete(commentId)
+    await Comment.findByIdAndDelete(contentId)
 
     return res.status(200).json(
-        new ApiResponse(200, {}, "Comment deleted successfully")
+        new ApiResponse(200, contentId, "Comment deleted successfully")
     )
 })
 

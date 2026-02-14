@@ -100,7 +100,8 @@ const removeVideoFromPlaylist = asynchandler(async (req, res) => {
 
     const updatedPlaylist = await PlayList.findByIdAndUpdate(
         playlistId,
-        {$push:{videos:videoId}}
+        {$pull:{videos:videoId}},
+        {new:true}
     )
     return res.status(200).json(
         new ApiResponse(200, updatedPlaylist, "Video removed from playlist")
@@ -114,7 +115,7 @@ const deletePlaylist = asynchandler(async (req, res) => {
         throw new ApiError(400, "Invalid playlist id")
     }
 
-    const playlist = await Playlist.findById(playlistId)
+    const playlist = await PlayList.findById(playlistId)
 
     if (!playlist) {
         throw new ApiError(404, "Playlist not found")

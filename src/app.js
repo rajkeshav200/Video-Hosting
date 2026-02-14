@@ -1,7 +1,7 @@
 import express from 'express'
 import cors from "cors"
 import cookieParser from "cookie-parser"
-
+import { errorHandler } from './middlewares/error.middleware.js'
 // import userrouter from './routes/userRoute.js'
 // import videorouter from './routes/videoRoutes.js'
 // import tweetrouter from './routes/tweetRoutes.js'
@@ -15,7 +15,7 @@ import cookieParser from "cookie-parser"
 const app = express()
 
 app.use(cors({
-    origin: process.env.CORS_ORIGIN,
+    origin: "http://localhost:5173",
     credentials: true
 }))
 
@@ -44,5 +44,7 @@ app.use('/api/playlist',playrouter)
 app.use('/api/video',videorouter)
 app.use('/api/tweet',tweetrouter)
 app.use('/api/subscription',subsrouter)
+
+app.use(errorHandler)
 
 export default app

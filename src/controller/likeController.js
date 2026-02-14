@@ -16,7 +16,7 @@ const toggleVideoLike = asynchandler(async (req, res) => {
 
     const existinglike = await Like.findOne({
         likevideo: videoId,
-        likedBy: req.user_id
+        likedBy: req.user._id
     })
     if (existinglike) {
         await Like.findByIdAndDelete(existinglike._id)
@@ -27,7 +27,7 @@ const toggleVideoLike = asynchandler(async (req, res) => {
 
     await Like.create({
         likevideo: videoId,
-        likedBy: req.user_id
+        likedBy: req.user._id
     })
     return res.status(200).json(
         new ApiResponse(200, "Video liked")
@@ -94,7 +94,7 @@ const toggleTweetLike = asynchandler(async (req, res) => {
 const getLikedVideos = asynchandler(async (req, res) => {
     //get all liked videos
     const allLikes = await Like.find({
-        likedBy:req.user_id,
+        likedBy:req.user._id,
         likevideo:{$ne:null}
     })
     .populate("likevideo")

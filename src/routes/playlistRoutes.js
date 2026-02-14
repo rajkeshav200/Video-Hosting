@@ -21,7 +21,7 @@ playrouter.route("/:playlistId")
 .delete(deletePlaylist)
 
 playrouter.route("/add/:videoId/:playlistId").patch(addVideoToPlaylist)
-playrouter.route("/remove/:videoId/:playlist").patch(removeVideoFromPlaylist)
+playrouter.route("/remove/:videoId/:playlistId").patch(removeVideoFromPlaylist)
 
 playrouter.route("/user/:userId").get(getUserPlaylists);
 

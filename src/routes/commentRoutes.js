@@ -12,8 +12,7 @@ commentrouter.use(verifyJWT)
 commentrouter.route("/:videoId")
 .get(getVideoComments)
 .post(addComment)
-commentrouter.route("c/:contentId")
+commentrouter.route("/c/:contentId")
 .delete(deleteComment)
-.patch(updateComment)
-
+commentrouter.route("/c/:commentId").patch(updateComment)
 export default commentrouter

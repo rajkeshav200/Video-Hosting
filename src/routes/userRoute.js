@@ -31,7 +31,7 @@ userrouter.route("/login").post(login)
 
 //secured routes
 userrouter.route("/logout").post(verifyJWT, logout)
-userrouter.route("/currentuser").get(getcurrentuser)
+userrouter.route("/currentuser").get(verifyJWT,getcurrentuser)
 userrouter.route("/refreshtoken").post(refreshAccessToken)
 userrouter.route("/changepassword").put(verifyJWT,changePassword)
 userrouter.route("/update-account").patch(verifyJWT,updateAccountDetails)

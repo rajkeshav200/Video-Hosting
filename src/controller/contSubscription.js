@@ -7,46 +7,50 @@ import { asynchandler } from "../utils/asynchandler.js";
 
 
 const toggleSubscription = asynchandler(async (req, res) => {
-    const { channelId } = req.params
-    const subscriberId = req.user._id
-    //toggle subscription
+    const { channelId } = req.params;
+    const subscriberId = req.user._id;
 
     if (!isValidObjectId(channelId)) {
-        throw new ApiError(400, "Invalid channel id")
+        throw new ApiError(400, "Invalid channel id");
     }
 
     if (channelId.toString() === subscriberId.toString()) {
-        throw new ApiError(400, "You cannot subscribe to yourself")
+        throw new ApiError(400, "You cannot subscribe to yourself");
     }
 
     const existSubscriber = await Subscription.findOne({
         subscriber: subscriberId,
         channel: channelId
+    });
 
-    })
+    let isSubscribed;
 
     if (existSubscriber) {
-        await Subscription.findByIdAndDelete(existSubscriber._id)
-
-        return res
-            .status(200)
-            .json(new ApiResponse(200, { subscribed: false }, "Unsubscribed successfully"))
-
+        await existSubscriber.deleteOne();
+        isSubscribed = false;
+    } else {
+        await Subscription.create({
+            subscriber: subscriberId,
+            channel: channelId
+        });
+        isSubscribed = true;
     }
 
-    await Subscription.create({
-        subscriber: subscriberId,
+    const subscribersCount = await Subscription.countDocuments({
         channel: channelId
-    })
+    });
 
-    return res
-        .status(200)
-        .json(new ApiResponse(200, { subscribed: true }, "Subscribed successfully"))
-
-})
+    return res.status(200).json(
+        new ApiResponse(
+            200,
+            { isSubscribed, subscribersCount },
+            "Subscription toggled successfully"
+        )
+    );
+});
 
 const getUserChannelSubscribers = asynchandler(async (req, res) => {
-    const {channelId} = req.params
+    const { channelId } = req.params
     if (!isValidObjectId(channelId)) {
         throw new ApiError(400, "Invalid channel id")
     }

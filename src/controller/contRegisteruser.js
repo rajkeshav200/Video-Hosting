@@ -1,7 +1,8 @@
 import { asynchandler } from "../utils/asynchandler.js"
 import ApiError from "../utils/ApiError.js"
 import ApiResponse from "../utils/ApiResponce.js"
-import uploadOnCloudinary from "../utils/cloudinary.js"
+import { uploadOnCloudinary } from "../utils/cloudinary.js"
+import cloudinary from "../utils/cloudinary.js"
 import { User } from "../models/user.models.js"
 import jwt from "jsonwebtoken"
 import mongoose from "mongoose"
@@ -96,9 +97,11 @@ const registeruser = asynchandler(async (req, res, next) => {
     // } a way to check for all parameters but it takes to much time
 
     if (
-        [username, email, password, fullname].some((field) => field?.trim() === "")
+        [username, email, password, fullname].some(
+            (field) => typeof field !== "string" || field.trim() === ""
+        )
     ) {
-        throw new ApiError(400, "something went wrong!")
+        throw new ApiError(400, "All fields are required");
     }
 
     const alreadyexist = await User.findOne({
@@ -155,8 +158,10 @@ const registeruser = asynchandler(async (req, res, next) => {
     //     message:"okayq"
     // })
 })
+
 const login = asynchandler(async (req, res) => {
     const { email, password, username } = req.body
+    const isProd = process.env.NODE_ENV === "production";
 
     if (!username && !email) {
         console.log("email is required")
@@ -181,7 +186,8 @@ const login = asynchandler(async (req, res) => {
 
     const options = {
         httpOnly: true,
-        secure: true
+        secure: isProd,
+        sameSite: isProd ? "none" : "lax",
     }
     return res
         .status(200)
@@ -196,9 +202,12 @@ const login = asynchandler(async (req, res) => {
         )
 })
 
-// LOGOUT USER
 const logout = asynchandler(async (req, res) => {
-    await User.findById(
+    if (!req.user) {
+        return res.status(401).json({ message: "Not authenticated" });
+    }
+
+    await User.findByIdAndUpdate(
         req.user._id, {
         $unset: {
             refreshToken: 1 // this removes the token from documents
@@ -211,7 +220,8 @@ const logout = asynchandler(async (req, res) => {
 
     const options = {
         httpOnly: true,
-        secure: true
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "lax",
     }
 
     return res
@@ -224,7 +234,7 @@ const logout = asynchandler(async (req, res) => {
 })
 
 const refreshAccessToken = asynchandler(async (req, res) => {
-    const newrefreshToken = req.cookies.refreshToken || req.header.refreshToken
+    const newrefreshToken = req.cookies.refreshToken || req.headers["refresh-token"]
 
     if (!newrefreshToken) {
         throw new ApiError(401, "unauthorized request")
@@ -245,10 +255,13 @@ const refreshAccessToken = asynchandler(async (req, res) => {
 
         const options = {
             httpOnly: true,
-            secure: true
+            secure: false,
+            sameSite: "lax"
         }
 
         const { accessToken, refreshToken } = generateAccessAndRefreshToken(user._id)
+        user.refreshToken = refreshToken;
+        await user.save({ validateBeforeSave: false });
 
         res.
             status(200)
@@ -327,12 +340,13 @@ const updateUserAvatar = asynchandler(async (req, res) => {
     if (!user) {
         throw new ApiError(404, "User not found");
     }
-
+    // console.log("FILE:", req.file);
+    // console.log("USER:", req.user?._id);
     // DELETE THE OLD IMAGE BEFORE UPLOADING NEWONE
     if (user.avatar) {
         //extracting public url to remove avatar
-        const publicID = await user.avatar.split('/').pop().split('.')[0]
-        await uploadOnCloudinary.uploader.destroy(publicID)
+        const publicID = user.avatar.split('/').pop().split('.')[0]
+        await cloudinary.uploader.destroy(publicID)
     }
 
     const avatar = await uploadOnCloudinary(avatarLocalPath)
@@ -452,7 +466,7 @@ const getUserChannelProfile = asynchandler(async (req, res) => {
 })
 
 const getWatchHistory = asynchandler(async (req, res) => {
-    const user = User.aggregate([
+    const user = await User.aggregate([
         {
             $match: {
                 _id: new mongoose.Types.ObjectId(req.user._id)
@@ -481,15 +495,15 @@ const getWatchHistory = asynchandler(async (req, res) => {
                                 }
                             ]
                         }
+                    },
+                    {
+                        $addFields: {
+                            owner: {
+                                $first: "$owner"
+                            }
+                        }
                     }
                 ]
-            }
-        },
-        {
-            $addFields: {
-                owner: {
-                    $first: "$owner"
-                }
             }
         }
     ])
@@ -498,7 +512,7 @@ const getWatchHistory = asynchandler(async (req, res) => {
         .json(
             new ApiResponse(
                 200,
-                user[0].watchHistory,
+                user[0].watchHistory || [],
                 "Watch history fetched successfully"
             )
         )
